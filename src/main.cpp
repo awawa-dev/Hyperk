@@ -95,7 +95,7 @@ bool isAPMode() {
     namespace WifiRecovery{
         constexpr unsigned long WIFI_RECOVERY_DELAY = 10000UL;
 
-        enum class WifiEvent : uint8_t { NONE = 0, ASSOC_LEAVE, STA_CONNECTED};
+        enum class WifiEvent : uint8_t { NONE = 0, STA_DISCONNECTED, STA_CONNECTED};
         std::atomic<WifiEvent> wifiEvent{WifiEvent::NONE};
 
         bool wifiRecoveryPending = false;
@@ -103,11 +103,11 @@ bool isAPMode() {
 
         void processWiFiRecovery() {
             switch (wifiEvent.exchange(WifiEvent::NONE, std::memory_order_relaxed)) {
-                case WifiEvent::ASSOC_LEAVE:
+                case WifiEvent::STA_DISCONNECTED:
                     if (!wifiRecoveryPending) {
                         wifiRecoveryPending = true;
                         wifiRecoveryStarted = millis();
-                        Log::SERIAL_LOG("[WiFi] ASSOC_LEAVE detected, recovery watchdog armed");
+                        Log::SERIAL_LOG("[WiFi] Disconnected, recovery watchdog armed");
                     }
                     break;
 
@@ -121,11 +121,12 @@ bool isAPMode() {
             }
 
             if (wifiRecoveryPending && millis() - wifiRecoveryStarted >= WIFI_RECOVERY_DELAY) {
-                wifiRecoveryPending = false;
-
                 if (WiFi.status() != WL_CONNECTED) {
+                    wifiRecoveryStarted = millis();
                     Log::SERIAL_LOG("[WiFi] Recovery timeout, reconnect request: ", WiFi.reconnect() ? "accepted" : "failed");
-                }            
+                } else {
+                    wifiRecoveryPending = false;
+                }
             }
         }
     }
@@ -202,8 +203,8 @@ void setup() {
             // register recovery procedure if not in AP/ethernet mode
             if (!inAPMode) {
                 WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) {
-                    if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED && info.wifi_sta_disconnected.reason == WIFI_REASON_ASSOC_LEAVE) {
-                        WifiRecovery::wifiEvent.store(WifiRecovery::WifiEvent::ASSOC_LEAVE, std::memory_order_relaxed);
+                    if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
+                        WifiRecovery::wifiEvent.store(WifiRecovery::WifiEvent::STA_DISCONNECTED, std::memory_order_relaxed);
                     }
                     else if (event == ARDUINO_EVENT_WIFI_STA_CONNECTED) {
                         WifiRecovery::wifiEvent.store(WifiRecovery::WifiEvent::STA_CONNECTED, std::memory_order_relaxed);
