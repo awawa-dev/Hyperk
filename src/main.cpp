@@ -123,7 +123,8 @@ bool isAPMode() {
             if (wifiRecoveryPending && millis() - wifiRecoveryStarted >= WIFI_RECOVERY_DELAY) {
                 if (WiFi.status() != WL_CONNECTED) {
                     wifiRecoveryStarted = millis();
-                    Log::SERIAL_LOG("[WiFi] Recovery timeout, reconnect request: ", WiFi.reconnect() ? "accepted" : "failed");
+                    bool reconnectAccepted = WiFi.reconnect();
+                    Log::SERIAL_LOG("[WiFi] Recovery timeout, reconnect request: ", reconnectAccepted ? "accepted" : "failed");
                 } else {
                     wifiRecoveryPending = false;
                 }
