@@ -91,47 +91,6 @@ bool isAPMode() {
     return inAPMode;
 }
 
-#if defined(ARDUINO_ARCH_ESP32)
-    namespace WifiRecovery{
-        constexpr unsigned long WIFI_RECOVERY_DELAY = 10000UL;
-
-        enum class WifiEvent : uint8_t { NONE = 0, STA_DISCONNECTED, STA_CONNECTED};
-        std::atomic<WifiEvent> wifiEvent{WifiEvent::NONE};
-
-        bool wifiRecoveryPending = false;
-        unsigned long wifiRecoveryStarted = 0UL;
-
-        void processWiFiRecovery() {
-            switch (wifiEvent.exchange(WifiEvent::NONE, std::memory_order_relaxed)) {
-                case WifiEvent::STA_DISCONNECTED:
-                    if (!wifiRecoveryPending) {
-                        wifiRecoveryPending = true;
-                        wifiRecoveryStarted = millis();
-                        Log::SERIAL_LOG("[WiFi] Disconnected, recovery watchdog armed");
-                    }
-                    break;
-
-                case WifiEvent::STA_CONNECTED:
-                    wifiRecoveryPending = false;
-                    Log::SERIAL_LOG("[WiFi] STA_CONNECTED detected, disabling recovery watchdog");
-                    break;
-
-                default:
-                    break;
-            }
-
-            if (wifiRecoveryPending && millis() - wifiRecoveryStarted >= WIFI_RECOVERY_DELAY) {
-                if (WiFi.status() != WL_CONNECTED) {
-                    wifiRecoveryStarted = millis();
-                    Log::SERIAL_LOG("[WiFi] Recovery timeout, reconnect request: ", WiFi.reconnect() ? "accepted" : "failed");
-                } else {
-                    wifiRecoveryPending = false;
-                }
-            }
-        }
-    }
-#endif
-
 void setup() {
     #if defined(ARDUINO_ARCH_ESP32)
         LittleFS.begin(true);
@@ -202,15 +161,7 @@ void setup() {
         #if defined(ARDUINO_ARCH_ESP32)
             // register recovery procedure if not in AP/ethernet mode
             if (!inAPMode) {
-                WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) {
-                    if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
-                        WifiRecovery::wifiEvent.store(WifiRecovery::WifiEvent::STA_DISCONNECTED, std::memory_order_relaxed);
-                    }
-                    else if (event == ARDUINO_EVENT_WIFI_STA_CONNECTED) {
-                        WifiRecovery::wifiEvent.store(WifiRecovery::WifiEvent::STA_CONNECTED, std::memory_order_relaxed);
-                    }
-                });
-                Log::SERIAL_LOG("Registered recovery procedure");
+                WifiRecovery::registerEventHandler();
             }
         #endif                    
     }
