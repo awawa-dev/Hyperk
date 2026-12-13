@@ -60,3 +60,10 @@ namespace SerialPort {
 namespace Leds {
     void applyLedConfig();
 };
+
+#if defined(ARDUINO_ARCH_ESP32)
+    namespace WifiRecovery {
+        void registerEventHandler();
+        void processWiFiRecovery();
+    };
+#endif
