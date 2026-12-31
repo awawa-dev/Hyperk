@@ -76,7 +76,7 @@ namespace {
 
 #if defined(HYPERK_DUAL_DIRECT)
     // A dedicated /30 peer subnet. Never attach this port to a LAN with
-    // overlapping addressing. The TV peer is .1 and the controller is .2.
+    // overlapping addressing. The peer is .1 and the controller is .2.
     #ifndef HYPERK_DIRECT_A
         #define HYPERK_DIRECT_A 10
     #endif
@@ -96,12 +96,27 @@ namespace {
     const IPAddress directMask(255, 255, 255, 252);
     const IPAddress noAddress(0, 0, 0, 0);
     bool ethStarted = false, ethConfigured = false, staConfigured = false;
-    bool ddpBound = false, realtimeBound = false, rawBound = false;
+    bool streamBound = false;
     bool mdnsStarted = false;
     DualDirect::Retry ethStartRetry, staRetry, udpRetry;
 
+    uint32_t ipv4(const IPAddress& ip) {
+        return (uint32_t(ip[0]) << 24) | (uint32_t(ip[1]) << 16) |
+               (uint32_t(ip[2]) << 8) | uint32_t(ip[3]);
+    }
+
     void maintainDirectNetwork() {
         const uint32_t now = millis();
+        const IPAddress wifiIP = WiFi.localIP();
+        const bool wifiReady = staConfigured && WiFi.status() == WL_CONNECTED && wifiIP != noAddress;
+        const bool overlap = wifiReady && DualDirect::overlaps(ipv4(directIP), ipv4(directMask),
+                                  ipv4(wifiIP), ipv4(WiFi.subnetMask()));
+        // Preserve Wi-Fi management if a DHCP address or mask overlaps.
+        if (overlap && ethConfigured) {
+            ethConfigured = false;
+            ETH.end();
+            ethStarted = ETH.started();
+        }
         if (ethConfigured && (ETH.localIP() != directIP ||
                               ETH.subnetMask() != directMask ||
                               ETH.gatewayIP() != noAddress ||
@@ -111,7 +126,7 @@ namespace {
             ETH.end();
             ethStarted = ETH.started();
         }
-        if (!ethConfigured && ethStartRetry.due(now, 10000)) {
+        if (!overlap && !ethConfigured && ethStartRetry.due(now, 10000)) {
             // No DHCP server belongs on the dedicated cable. Arduino
             // ETH.begin starts the driver; configure immediately, and
             // stop it on any failed static/route readback.
@@ -154,8 +169,10 @@ namespace {
         const bool ethReady = ethConfigured && ETH.linkUp();
         if (!ethReady && hasEthernet) {
             // Discard stale queued stream packets on loss of the direct link.
-            udpDDP.stop(); udpRealTime.stop(); udpRAW.stop();
-            ddpBound = realtimeBound = rawBound = false;
+            udpDDP.stop();
+            udpRealTime.stop();
+            udpRAW.stop();
+            streamBound = false;
             udpRetry.reset();
         }
         hasEthernet = ethReady;
@@ -164,10 +181,16 @@ namespace {
         }
         // Don't stop ETH or mutate Wi-Fi when the other link drops.
         // Bind streams only after the ETH address is usable; HTTP unchanged.
-        if (hasEthernet && (!ddpBound || !realtimeBound || !rawBound) && udpRetry.due(now, 1000)) {
-            if (!ddpBound) ddpBound = udpDDP.begin(directIP, 4048);
-            if (!realtimeBound) realtimeBound = udpRealTime.begin(directIP, 21324);
-            if (!rawBound) rawBound = udpRAW.begin(directIP, 5568);
+        if (hasEthernet && !streamBound && udpRetry.due(now, 1000)) {
+            const bool ddpBound = udpDDP.begin(directIP, 4048);
+            const bool realtimeBound = udpRealTime.begin(directIP, 21324);
+            const bool rawBound = udpRAW.begin(directIP, 5568);
+            streamBound = ddpBound && realtimeBound && rawBound;
+            if (!streamBound) {
+                udpDDP.stop();
+                udpRealTime.stop();
+                udpRAW.stop();
+            }
         }
     }
 
@@ -329,10 +352,10 @@ void loop()
         Mdns::startMDNS();
         mdnsStarted = true;
     }
-    if (hasEthernet) {
-        if (ddpBound) UdpReceiver::handleDDP(udpDDP);
-        if (realtimeBound) UdpReceiver::handleRealTime(udpRealTime);
-        if (rawBound) UdpReceiver::handleRAW(udpRAW);
+    if (streamBound) {
+        UdpReceiver::handleDDP(udpDDP);
+        UdpReceiver::handleRealTime(udpRealTime);
+        UdpReceiver::handleRAW(udpRAW);
     }
     #else
     if (!inAPMode) {
