@@ -17,3 +17,5 @@ ccache.exe
 .ccache/
 CMakeLists.txt
 dependencies.lock
+
+.build/
