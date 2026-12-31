@@ -17,6 +17,8 @@ int main(int argc,char**argv) {
  const IPAddress direct(10,254,254,2);
  assert(DualDirect::overlaps(0x0afeff02u,0xfffffffcu,0x0afeff80u,0xffffff00u));
  assert(!DualDirect::overlaps(0x0afeff02u,0xfffffffcu,0xc0a81401u,0xffffff00u));
+ assert(DualDirect::overlaps(0x0afeff02u,0xfffffffcu,0xc0a81401u,0));
+ assert(DualDirect::overlaps(0x0afeff02u,0xfffffffcu,0xc0a81401u,0xff00ff00u));
  if(scenario=="stock") {
   setup();loop();assert(ETH.starts==1&&ETH.configs==0&&beginCalls==0&&binds.size()==3&&httpCalls==1&&mdnsCalls==1);for(auto&b:binds)assert(b.first==IPAddress());
  } else if(scenario=="dual") {
@@ -36,6 +38,15 @@ int main(int argc,char**argv) {
   clock_ms=10000;loop();assert(!ETH.started()&&ETH.starts==1);
   WiFi.ip=IPAddress(192,168,20,10);loop();
   assert(ETH.started()&&binds.size()==6&&binds.back().first==direct);
+ } else if(scenario=="teardown-failed" || scenario=="teardown-partial") {
+  setup();loop();assert(binds.size()==3&&receivedCalls==3);
+  teardownMode=scenario=="teardown-failed"?1:2;
+  wifiUp=true;WiFi.ip=IPAddress(10,254,254,8);loop();
+  assert(udpStops==3&&stopsBeforeEnd==3&&ETH.ends==1&&receivedCalls==3&&ETH.netif()!=nullptr);
+  assert(ETH.started()==(teardownMode==1));
+  clock_ms=10000;loop();assert(ETH.ends==1&&binds.size()==3);
+  WiFi.ip=IPAddress(192,168,20,10);clock_ms=20000;loop();
+  assert(ETH.ends==1&&ETH.starts==1&&binds.size()==3&&receivedCalls==3);
  } else assert(false);
  std::cout<<scenario<<" passed\n";
 }

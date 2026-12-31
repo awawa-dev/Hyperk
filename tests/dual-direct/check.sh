@@ -19,7 +19,7 @@ for profile in stock dual; do
     if [ "$profile" = stock ]; then
         ".build/host-tests/$profile" stock
     else
-        for scenario in dual late no-creds overlap; do
+        for scenario in dual late no-creds overlap teardown-failed teardown-partial; do
             ".build/host-tests/$profile" "$scenario"
         done
     fi

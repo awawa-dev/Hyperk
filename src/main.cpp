@@ -96,13 +96,38 @@ namespace {
     const IPAddress directMask(255, 255, 255, 252);
     const IPAddress noAddress(0, 0, 0, 0);
     bool ethStarted = false, ethConfigured = false, staConfigured = false;
-    bool streamBound = false;
+    bool streamBound = false, ethTeardownFailed = false;
     bool mdnsStarted = false;
     DualDirect::Retry ethStartRetry, staRetry, udpRetry;
 
     uint32_t ipv4(const IPAddress& ip) {
         return (uint32_t(ip[0]) << 24) | (uint32_t(ip[1]) << 16) |
                (uint32_t(ip[2]) << 8) | uint32_t(ip[3]);
+    }
+
+    void stopDirectStream() {
+        if (streamBound) {
+            udpDDP.stop();
+            udpRealTime.stop();
+            udpRAW.stop();
+        }
+        streamBound = false;
+        udpRetry.reset();
+    }
+
+    void stopDirectEthernet() {
+        // Stop accepting stream data before entering the framework teardown.
+        stopDirectStream();
+        hasEthernet = false;
+        ethConfigured = false;
+        ETH.end();
+        ethStarted = ETH.started();
+        // ETH.end() returns void and may return early. Do not repeatedly
+        // restart or tear down a partially stopped interface.
+        ethTeardownFailed = ethStarted || ETH.netif() != nullptr;
+        if (ethTeardownFailed) {
+            Log::SERIAL_LOG("Direct Ethernet teardown incomplete; stream disabled until restart");
+        }
     }
 
     void maintainDirectNetwork() {
@@ -113,28 +138,23 @@ namespace {
                                   ipv4(wifiIP), ipv4(WiFi.subnetMask()));
         // Preserve Wi-Fi management if a DHCP address or mask overlaps.
         if (overlap && ethConfigured) {
-            ethConfigured = false;
-            ETH.end();
-            ethStarted = ETH.started();
+            stopDirectEthernet();
         }
         if (ethConfigured && (ETH.localIP() != directIP ||
                               ETH.subnetMask() != directMask ||
                               ETH.gatewayIP() != noAddress ||
                               ETH.getRoutePrio() != 10)) {
             // A changed address/default gateway is not the direct link.
-            ethConfigured = false;
-            ETH.end();
-            ethStarted = ETH.started();
+            stopDirectEthernet();
         }
-        if (!overlap && !ethConfigured && ethStartRetry.due(now, 10000)) {
+        if (!overlap && !ethTeardownFailed && !ethConfigured && ethStartRetry.due(now, 10000)) {
             // No DHCP server belongs on the dedicated cable. Arduino
             // ETH.begin starts the driver; configure immediately, and
             // stop it on any failed static/route readback.
             if (ethStarted) {
-                ETH.end();
-                ethStarted = ETH.started();
+                stopDirectEthernet();
             }
-            if (!ethStarted) {
+            if (!ethStarted && !ethTeardownFailed) {
                 ethStarted = ETH.begin();
                 if (ethStarted) {
                     ETH.setRoutePrio(10);
@@ -157,23 +177,17 @@ namespace {
                     if (ethConfigured) {
                         Log::SERIAL_LOG("Direct Ethernet static IP: ", directIP.toString());
                     } else {
-                        ETH.end();
-                        ethStarted = ETH.started();
+                        stopDirectEthernet();
                     }
-                } else if (ETH.started()) {
-                    ETH.end();
-                    ethStarted = ETH.started();
+                } else if (ETH.started() || ETH.netif() != nullptr) {
+                    stopDirectEthernet();
                 }
             }
         }
         const bool ethReady = ethConfigured && ETH.linkUp();
         if (!ethReady && hasEthernet) {
             // Discard stale queued stream packets on loss of the direct link.
-            udpDDP.stop();
-            udpRealTime.stop();
-            udpRAW.stop();
-            streamBound = false;
-            udpRetry.reset();
+            stopDirectStream();
         }
         hasEthernet = ethReady;
         if (staConfigured && WiFi.status() != WL_CONNECTED && staRetry.due(now, 15000)) {

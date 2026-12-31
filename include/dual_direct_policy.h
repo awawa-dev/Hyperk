@@ -2,10 +2,15 @@
 #pragma once
 #include <stdint.h>
 namespace DualDirect {
-// IPv4 masks are contiguous; an unknown mask fails closed.
+// Unknown or malformed IPv4 masks fail closed.
+constexpr bool validMask(uint32_t mask) {
+    const uint32_t hostBits = ~mask;
+    return mask != 0 && (hostBits & (hostBits + 1)) == 0;
+}
 constexpr bool overlaps(uint32_t first, uint32_t firstMask, uint32_t second, uint32_t secondMask) {
+    if (!validMask(firstMask) || !validMask(secondMask)) return true;
     const uint32_t common = firstMask & secondMask;
-    return common == 0 || (first & common) == (second & common);
+    return (first & common) == (second & common);
 }
 
 class Retry {
